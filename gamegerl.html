@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+<title>Glam Run — Endless Makeup Dash</title>
+<style>
+  :root {
+    --lane-count: 3;
+    --runner-size: min(11vmin, 80px);
+    --item-size: min(9vmin, 64px);
+    --obstacle-size: min(10vmin, 72px);
+    --ground-height: 26vh;
+    --ui-padding: 10px;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; background: #0f1021; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, "Apple Color Emoji", "Segoe UI Emoji"; color: #fff; }
+
+  /* Game container */
+  .game {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    touch-action: none; /* we handle swipes */
+    background:
+      radial-gradient(120% 60% at 50% -10%, #1c1d3a 10%, #0f1021 60%),
+      linear-gradient(#14153a, #0f1021);
+    user-select: none;
+  }
+
+  /* Moving track “lanes” */
+  .track {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .lane {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: calc(100% / var(--lane-count));
+    border-left: 1px dashed rgba(255,255,255,0.06);
+    border-right: 1px dashed rgba(255,255,255,0.06);
+  }
+  .lane:nth-child(1) { left: 0%; }
+  .lane:nth-child(2) { left: calc(100% / var(--lane-count)); }
+  .lane:nth-child(3) { left: calc(200% / var(--lane-count)); }
+
+  /* Road stripes to fake motion */
+  .stripes {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 100%;
+    background-image:
+      linear-gradient(to bottom, rgba(255,255,255,0.06) 0 6px, transparent 6px 120px);
+    background-size: 100% 120px;
+    transform: translateZ(0);
+    will-change: background-position;
+    opacity: 0.4;
+  }
+
+  /* Ground gradient */
+  .ground {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: var(--ground-height);
+    background: linear-gradient(0deg, #0b0c1a 0%, #111335 100%);
+    pointer-events: none;
+  }
+
+  /* Runner */
+  .runner {
+    position: absolute;
+    bottom: calc(var(--ground-height) - 4vmin);
+    width: var(--runner-size);
+    height: var(--runner-size);
+    transform: translateX(-50%) translateZ(0);
+    will-change: transform;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    background: radial-gradient(ellipse at 50% 40%, #ff8ed1, #b94ac0 60%, #6c23a8 100%);
+    box-shadow: 0 8px 24px rgba(217, 106, 255, 0.45), inset 0 0 10px rgba(255,255,255,0.25);
+  }
+  .runner .emoji {
+    font-size: calc(var(--runner-size) * 0.7);
+    transform: translateY(0);
+    transition: transform 80ms linear;
+  }
+  .runner.jump .emoji { transform: translateY(-6%); }
+  .runner.roll .emoji { transform: translateY(10%); }
+
+  /* Collectibles (makeup) */
+  .item, .obstacle {
+    position: absolute;
+    width: var(--item-size);
+    height: var(--item-size);
+    transform: translateX(-50%) translateY(0) translateZ(0);
+    display: grid; place-items: center;
+    will-change: transform;
+  }
+  .item {
+    filter: drop-shadow(0 6px 8px rgba(255, 86, 180, 0.45));
+    font-size: calc(var(--item-size) * 0.8);
+  }
+  .obstacle {
+    width: var(--obstacle-size);
+    height: var(--obstacle-size);
+    font-size: calc(var(--obstacle-size) * 0.7);
+    filter: drop-shadow(0 6px 9px rgba(0,0,0,0.5));
+  }
+
+  /* UI overlay */
+  .ui {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: var(--ui-padding);
+    pointer-events: none;
+  }
+  .pill {
+    pointer-events: auto;
+    background: rgba(15, 16, 33, 0.55);
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 8px 12px;
+    border-radius: 999px;
+    backdrop-filter: blur(6px);
+    font-weight: 600;
+    letter-spacing: .3px;
+  }
+  .left { display: flex; gap: 8px; align-items: center; }
+  .right { display: flex; gap: 8px; align-items: center; }
+
+  /* Start / pause / game over overlays */
+  .overlay {
+    position: absolute; inset: 0;
+    display: grid; place-items: center;
+    background: radial-gradient(120% 80% at 50% 20%, rgba(20, 17, 48, 0.7), rgba(8, 10, 22, 0.9));
+    text-align: center;
+    padding: 24px;
+  }
+  .overlay.hidden { display: none; }
+  .card {
+    max-width: 520px;
+    width: min(90vw, 520px);
+    background: rgba(17, 18, 40, 0.7);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 16px;
+    padding: 18px 18px 14px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.35);
+  }
+  .title {
+    font-size: clamp(24px, 5vmin, 36px);
+    margin: 6px 0 4px;
+    font-weight: 800;
+    letter-spacing: .4px;
+  }
+  .subtitle { opacity: .85; margin: 0 0 8px; }
+  .btn-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+  button {
+    appearance: none; border: none; cursor: pointer; font-weight: 700;
+    padding: 10px 16px; border-radius: 12px;
+    background: linear-gradient(180deg, #ff9ddb, #f568b5);
+    color: #210826;
+    box-shadow: 0 6px 16px rgba(245,104,181,.45);
+  }
+  button.secondary {
+    background: rgba(255,255,255,0.1);
+    color: #fff; box-shadow: none; border: 1px solid rgba(255,255,255,0.18);
+  }
+  .howto {
+    margin-top: 10px; text-align: left; font-size: 0.95rem; opacity: 0.9;
+    line-height: 1.4;
+  }
+  .kbd {
+    display: inline-block; min-width: 1.6em; text-align: center;
+    padding: 2px 6px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.25);
+    background: rgba(255,255,255,0.06); margin: 0 2px;
+  }
+
+  /* Pause hint */
+  .pause-hint {
+    position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+    opacity: 0.7; font-size: 0.9rem;
+  }
+
+  /* Tap zones for left/right/up/down on mobile */
+  .taps {
+    position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 60% 40%;
+    pointer-events: none;
+  }
+  .tap {
+    pointer-events: auto;
+  }
+  .tap.up     { grid-column: 1 / 4; grid-row: 1; }
+  .tap.left   { grid-column: 1; grid-row: 2; }
+  .tap.down   { grid-column: 2; grid-row: 2; }
+  .tap.right  { grid-column: 3; grid-row: 2; }
+  /* Make taps transparent but still tappable */
+  .tap { background: transparent; }
+
+  /* Small devices tweaks */
+  @media (max-width: 420px) {
+    .pill { font-size: 0.95rem; }
+    .howto { font-size: 0.9rem; }
+  }
+</style>
+</head>
+<body>
+  <div class="game" id="game">
+    <div class="track">
+      <div class="lane"></div>
+      <div class="lane"></div>
+      <div class="lane"></div>
+      <div class="stripes" id="stripes"></div>
+    </div>
+
+    <div class="runner" id="runner" aria-label="runner" role="img"><div class="emoji">🧍‍♀️</div></div>
+
+    <div class="ground"></div>
+
+    <div class="ui">
+      <div class="left">
+        <div class="pill">💄 Score: <span id="score">0</span></div>
+        <div class="pill">⭐ Best: <span id="best">0</span></div>
+      </div>
+      <div class="right">
+        <button id="pauseBtn" class="pill secondary" aria-label="Pause/Resume">⏸ Pause</button>
+      </div>
+    </div>
+
+    <div class="pause-hint">Swipe: ← → to switch lanes • ↑ jump • ↓ roll</div>
+
+    <!-- Invisible tap zones to help on phones -->
+    <div class="taps">
+      <div class="tap up"    data-action="up"></div>
+      <div class="tap left"  data-action="left"></div>
+      <div class="tap down"  data-action="down"></div>
+      <div class="tap right" data-action="right"></div>
+    </div>
+
+    <!-- Start / Game Over overlay -->
+    <div class="overlay" id="overlay">
+      <div class="card">
+        <div style="font-size: 42px">💋💄 Glam Run</div>
+        <div class="title">Endless Makeup Dash</div>
+        <p class="subtitle">Collect makeup, dodge obstacles, and beat your best score!</p>
+        <div class="btn-row">
+          <button id="startBtn">▶️ Start</button>
+          <button id="muteBtn" class="secondary">🔊 Sound: On</button>
+        </div>
+        <div class="howto">
+          <strong>Controls</strong><br/>
+          Mobile: swipe or tap zones (top = jump, bottom left/right = move, bottom middle = roll).<br/>
+          Keyboard: <span class="kbd">←</span><span class="kbd">→</span> lanes, <span class="kbd">↑</span> jump, <span class="kbd">↓</span> roll, <span class="kbd">Space</span> pause.<br/>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // --- Helpers
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rand = (a, b) => a + Math.random() * (b - a) | 0;
+
+  // --- DOM refs
+  const gameEl   = document.getElementById('game');
+  const runnerEl = document.getElementById('runner');
+  const scoreEl  = document.getElementById('score');
+  const bestEl   = document.getElementById('best');
+  const overlay  = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const muteBtn  = document.getElementById('muteBtn');
+  const stripes  = document.getElementById('stripes');
+
+  // --- State
+  let running = false;
+  let paused = false;
+  let t0 = 0, last = 0;
+  let speed = 420;      // px per second (vertical motion)
+  let accel = 0.06;     // speed growth per second
+  let lane = 1;         // 0..2 (center = 1)
+  const LANES = 3;
+  let score = 0;
+  let best = +localStorage.getItem('glamrun_best') || 0;
+  bestEl.textContent = best;
+
+  // Jump / Roll
+  const jumpMax = 0.9;   // seconds
+  let jumpTime = 0;
+  const rollMax = 0.6;   // seconds
+  let rollTime = 0;
+
+  // Entities
+  const items = [];      // {lane, y, el}
+  const obstacles = [];  // {lane, y, type:'low'|'high', el}
+  const makeupEmojis = ['💄','💅','💋','🧴','🪞','💘','💐'];
+  const obstacleEmojis = { low: '🧳', high: '🚧' }; // low → jump, high → roll
+
+  // Audio (lightweight, optional)
+  const SFX = {
+    pick: new Audio(), hit: new Audio(), step: new Audio()
+  };
+  // tiny base64 beeps to avoid network; safe to ignore if blocked
+  SFX.pick.src = 'data:audio/mp3;base64,//uQZAAAAAAAAAAAAAAAAAAAA';
+  SFX.hit.src  = 'data:audio/mp3;base64,//uQZAAAAAAAAAAAAAAAAAAAA';
+  SFX.step.src = 'data:audio/mp3;base64,//uQZAAAAAAAAAAAAAAAAAAAA';
+  let muted = false;
+
+  function play(sfx) { if (!muted) { try { SFX[sfx].currentTime = 0; SFX[sfx].play(); } catch {} } }
+
+  // Layout helpers
+  function laneX(l) {
+    const w = gameEl.clientWidth;
+    const step = w / LANES;
+    return step * l + step/2;
+  }
+  function runnerGroundY() {
+    // logical Y where runner collider sits (from top)
+    const groundTop = gameEl.clientHeight - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ground-height'));
+    return groundTop - 20; // a bit above ground
+  }
+
+  function setRunnerTransform() {
+    const x = laneX(lane);
+    const jumpYOffset = jumpTime > 0 ? -Math.sin((jumpTime / jumpMax) * Math.PI) * 140 : 0;
+    const rollScale = rollTime > 0 ? 0.86 : 1.0;
+    runnerEl.style.transform = translateX(${x - runnerEl.clientWidth/2}px) translateY(${jumpYOffset}px) scale(${rollScale});
+    runnerEl.classList.toggle('jump', jumpTime > 0);
+    runnerEl.classList.toggle('roll', rollTime > 0);
+  }
+
+  // Spawn logic
+  let spawnItemCooldown = 0;
+  let spawnObsCooldown  = 0;
+
+  function spawnItem() {
+    const el = document.createElement('div');
+    el.className = 'item';
+    el.textContent = makeupEmojis[rand(0, makeupEmojis.length)];
+    gameEl.appendChild(el);
+    const it = { lane: rand(0, LANES), y: -60, el };
+    items.push(it);
+    positionEntity(it);
+  }
+
+  function spawnObstacle() {
+    const type = Math.random() < 0.55 ? 'low' : 'high';
+    const el = document.createElement('div');
+    el.className = 'obstacle';
+    el.textContent = obstacleEmojis[type];
+    gameEl.appendChild(el);
+    const ob = { lane: rand(0, LANES), y: -80, type, el };
+    obstacles.push(ob);
+    positionEntity(ob);
+  }
+
+  function positionEntity(ent) {
+    const x = laneX(ent.lane);
+    ent.el.style.transform = translateX(${x}px) translateY(${ent.y}px) translateZ(0);
+  }
+
+  function removeEntity(arr, idx) {
+    const [e] = arr.splice(idx, 1);
+    if (e && e.el && e.el.parentNode) e.el.parentNode.removeChild(e.el);
+  }
+
+  // Collision
+  function checkCollisions() {
+    const ry = runnerGroundY();
+    const rcx = lane; // lane index for runner
+    // items
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.lane === rcx) {
+        // if Y within catch window and runner not rolling too low
+        if (Math.abs(it.y - ry + 20) < 60 && jumpTime >= 0) {
+          score += 10;
+          scoreEl.textContent = score;
+          play('pick');
+          removeEntity(items, i);
+        }
+      }
+    }
+    // obstacles
+    for (let j = obstacles.length - 1; j >= 0; j--) {
+      const ob = obstacles[j];
+      if (ob.lane === rcx) {
+        const dy = Math.abs(ob.y - ry + 30);
+        const hitWindow = 64;
+        if (dy < hitWindow) {
+          if (ob.type === 'low') {
+            // must jump over
+            if (jumpTime <= 0.15) return gameOver();
+          } else {
+            // high obstacle (overhead) → must roll under
+            if (rollTime <= 0.15) return gameOver();
+          }
+        }
+      }
+    }
+  }
+
+  function gameOver() {
+    running = false;
+    play('hit');
+    overlay.classList.remove('hidden');
+    overlay.querySelector('.title').textContent = 'Game Over';
+    overlay.querySelector('.subtitle').textContent = Score: ${score} • Best: ${best};
+    startBtn.textContent = '🔁 Play Again';
+  }
+
+  function resetGame() {
+    // remove all entities
+    for (let i = items.length - 1; i >= 0; i--) removeEntity(items, i);
+    for (let j = obstacles.length - 1; j >= 0; j--) removeEntity(obstacles, j);
+    score = 0; scoreEl.textContent = 0;
+    lane = 1; jumpTime = 0; rollTime = 0;
+    speed = 420;
+    spawnItemCooldown = 0;
+    spawnObsCooldown = 0;
+    setRunnerTransform();
+    stripes.style.backgroundPositionY = '0px';
+  }
+
+  function start() {
+    resetGame();
+    overlay.classList.add('hidden');
+    running = true;
+    paused = false;
+    t0 = performance.now();
+    last = t0;
+    requestAnimationFrame(loop);
+  }
+
+  function pauseToggle() {
+    if (!running) return;
+    paused = !paused;
+    pauseBtn.textContent = paused ? '▶️ Resume' : '⏸ Pause';
+    if (!paused) {
+      last = performance.now();
+      requestAnimationFrame(loop);
+    }
+  }
+
+  // Main loop
+  function loop(now) {
+    if (!running || paused) return;
+    const dt = Math.min(0.032, (now - last) / 1000); // seconds
+    last = now;
+
+    // Animate road stripes
+    const bgY = (parseFloat(stripes.style.backgroundPositionY) || 0) + speed * dt * 0.7;
+    stripes.style.backgroundPositionY = ${bgY}px;
+
+    // Increase difficulty
+    speed += accel * 60 * dt;
+
+    // Cooldowns (spawn pace tightens as speed rises)
+    spawnItemCooldown -= dt;
+    spawnObsCooldown  -= dt;
+    if (spawnItemCooldown <= 0) {
+      spawnItem();
+      spawnItemCooldown = clamp(1.1 - (speed - 420) / 1200, 0.35, 1.1);
+    }
+    if (spawnObsCooldown <= 0) {
+      spawnObstacle();
+      spawnObsCooldown = clamp(1.4 - (speed - 420) / 900, 0.4, 1.5);
+    }
+
+    // Move entities
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      it.y += speed * dt;
+      positionEntity(it);
+      if (it.y > gameEl.clientHeight + 120) removeEntity(items, i);
+    }
+    for (let j = obstacles.length - 1; j >= 0; j--) {
+      const ob = obstacles[j];
+      ob.y += speed * dt;
+      positionEntity(ob);
+      if (ob.y > gameEl.clientHeight + 120) removeEntity(obstacles, j);
+    }
+
+    // Jump/Roll timers
+    if (jumpTime > 0) {
+      jumpTime -= dt;
+      if (jumpTime < 0) jumpTime = 0;
+    }
+    if (rollTime > 0) {
+      rollTime -= dt;
+      if (rollTime < 0) rollTime = 0;
+    }
+
+    // Score trickle
+    score += dt * 2 | 0;
+    if (score > best) {
+      best = score;
+      localStorage.setItem('glamrun_best', best);
+      bestEl.textContent = best;
+    }
+    scoreEl.textContent = score;
+
+    // Runner transform (lane + vertical states)
+    setRunnerTransform();
+
+    // Collisions
+    checkCollisions();
+
+    // next frame
+    if (running) requestAnimationFrame(loop);
+  }
+
+  // Controls
+  function moveLeft() { lane = clamp(lane - 1, 0, LANES - 1); setRunnerTransform(); play('step'); }
+  function moveRight(){ lane = clamp(lane + 1, 0, LANES - 1); setRunnerTransform(); play('step'); }
+  function jump()     { if (rollTime > 0) return; if (jumpTime <= 0) jumpTime = jumpMax; }
+  function roll()     { if (jumpTime > 0.25) return; rollTime = rollMax; }
+
+  // Keyboard
+  window.addEventListener('keydown', (e) => {
+    if (overlay && !overlay.classList.contains('hidden')) return;
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+    if (e.key === 'ArrowLeft') moveLeft();
+    else if (e.key === 'ArrowRight') moveRight();
+    else if (e.key === 'ArrowUp') jump();
+    else if (e.key === 'ArrowDown') roll();
+    else if (e.key === ' ') pauseToggle();
+  });
+
+  // Swipe detection
+  let touchStartX = 0, touchStartY = 0, touchTime = 0, swiping = false;
+  gameEl.addEventListener('touchstart', (e) => {
+    const t = e.changedTouches[0];
+    touchStartX = t.clientX; touchStartY = t.clientY; touchTime = performance.now();
+    swiping = true;
+  }, {passive: true});
+  gameEl.addEventListener('touchmove', (e) => {}, {passive: true});
+  gameEl.addEventListener('touchend', (e) => {
+    if (!swiping) return;
+    swiping = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStartX;
+    const dy = t.clientY - touchStartY;
+    const dt = performance.now() - touchTime;
+    const absX = Math.abs(dx), absY = Math.abs(dy);
+    const SWIPE_DIST = 30; // px
+    const SWIPE_FAST = 260; // ms
+
+    if ((absX > absY && absX > SWIPE_DIST) || (absX > 18 && dt < SWIPE_FAST)) {
+      if (dx < 0) moveLeft(); else moveRight();
+    } else if ((absY > absX && absY > SWIPE_DIST) || (absY > 18 && dt < SWIPE_FAST)) {
+      if (dy < 0) jump(); else roll();
+    }
+  }, {passive: true});
+
+  // Tap zones (for folks who prefer tapping)
+  document.querySelectorAll('.tap').forEach(zone => {
+    zone.addEventListener('click', () => {
+      const act = zone.dataset.action;
+      if (act === 'left') moveLeft();
+      if (act === 'right') moveRight();
+      if (act === 'up') jump();
+      if (act === 'down') roll();
+    });
+  });
+
+  // Buttons
+  startBtn.addEventListener('click', start);
+  pauseBtn.addEventListener('click', pauseToggle);
+  muteBtn.addEventListener('click', () => {
+    muted = !muted;
+    muteBtn.textContent = muted ? '🔇 Sound: Off' : '🔊 Sound: On';
+  });
+
+  // Resize handling (keep runner aligned)
+  window.addEventListener('resize', setRunnerTransform);
+
+  // Expose a quick restart on visibility
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && running && !paused) pauseToggle();
+  });
+
+  // Initialize runner at center
+  setRunnerTransform();
+})();
+</script>
+</body>
+</html>
